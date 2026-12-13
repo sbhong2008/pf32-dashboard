@@ -92,6 +92,7 @@ td.cbest{background:var(--okbg)}
 .rng{position:relative;height:18px;border:1px solid var(--ink);margin:14px 0 4px}
 .rng i{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--ink)}
 .rng em{position:absolute;top:18px;font-size:10px;font-style:normal;transform:translateX(-50%);white-space:nowrap}
+svg .hl2{paint-order:stroke;stroke:var(--paper);stroke-width:3px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center}
 .kv label{font-size:11px;opacity:.7}
 input{border:1px solid var(--ink);background:var(--paper);color:var(--ink);padding:4px 6px;font-size:13px;width:100%}
@@ -1163,9 +1164,106 @@ V.stages = m => {
   </div></section>`;
 };
 
+// 기간 내 최저·최고: arr = [[iso, v], ...] 중 기준일 last로부터 y년 이내
+function winExt(arr, y, last) {
+  const c = (+last.slice(0, 4) - y) + last.slice(4), v = arr.filter(r => r[0] > c);
+  if (!v.length) return null;
+  let lo = v[0], hi = v[0]; for (const r of v) { if (r[1] < lo[1]) lo = r; if (r[1] > hi[1]) hi = r; }
+  return {lo, hi};
+}
+// PF32급 금리 이력: 2009~ 주간(비슷한 만기 LTN, entry_hist) + PF32 일별 시세(series)
+function ytmHist() {
+  const P = (D.series && D.series.PF32 || []).map(r => [r[0], r[1]]), s0 = P.length ? P[0][0] : "9999";
+  const E = (D.entry_hist && D.entry_hist.rows || []).filter(r => r[0] < s0).map(r => [r[0], r[1]]);
+  return E.concat(P);
+}
+
+// 기간별 위치 사다리: 같은 축 위에 1·3·5·10년 범위 띠(최저~최고)와 현재 세로선, 기준선(손익분기·손절 등). 오른쪽에 백분위(0 = 기간 최저, 100 = 최고)와 보조 문구
+function ladder(R, lo, hi, cur, fmt, refs, txt, ends) {
+  // 띠 = 기간 최저~최고, 띠 안 진한 부분 = 최저에서 현재까지(띠 안 어디쯤인지), 오른쪽 칸 = 쉬운 말 위치 + 숫자, 축 양끝 = 방향 뜻
+  const W = 600, L = 32, Rt = 290, rh = 42, top = 18, nr = refs.filter(r => r.v > lo && r.v < hi).length, H = top + R.length * rh + (nr ? 42 : 18), x = v => L + (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (Rt - L);
+  const xc = x(cur);
+  const rows = R.map((r, i) => {
+    const y = top + i * rh, a = x(r.lo[1]), b = x(r.hi[1]), f = Math.max(a, Math.min(b, xc)), t = txt(r);
+    return `<line x1="0" x2="${W}" y1="${y + rh - 3}" y2="${y + rh - 3}" style="stroke:var(--line)"/>
+      <text x="0" y="${y + 20}" font-weight="800" font-size="13">${r.y}년</text>
+      <rect x="${a}" y="${y + 8}" width="${Math.max(2, b - a)}" height="16" style="fill:var(--soft);stroke:var(--ink)" stroke-width="1"/>
+      ${f > a ? `<rect x="${a}" y="${y + 8}" width="${f - a}" height="16" style="fill:var(--ink)" fill-opacity=".28"/>` : ""}
+      <text x="${Rt + 12}" y="${y + 12}" font-size="13" font-weight="800">${t[0]}</text>
+      <text x="${Rt + 12}" y="${y + 25}" font-size="11.5">${t[1]}</text>
+      <text x="${Rt + 12}" y="${y + 37}" font-size="11.5" opacity=".75">${t[2]}</text>`;
+  }).join("");
+  const yb = top + R.length * rh;
+  const rf = refs.filter(r => r.v > lo && r.v < hi).sort((p, q) => p.v - q.v).map((r, i) => { const c = r.c === "bad" ? "var(--bad)" : "var(--ink)", yy = yb + 27 + (i % 2) * 12;
+    return `<line x1="${x(r.v)}" x2="${x(r.v)}" y1="${top}" y2="${yy - 10}" style="stroke:${c}" stroke-width="1.4" stroke-dasharray="3 3"/><text class=hl2 x="${x(r.v)}" y="${yy}" font-size="11" text-anchor="${x(r.v) < 100 ? "start" : "middle"}" font-weight="700" style="fill:${c}">${r.t} ${fmt(r.v)}</text>`; }).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:720px;display:block;color:var(--ink);font-family:inherit;font-size:12px;fill:currentColor">${rows}
+    <line x1="${L}" x2="${Rt}" y1="${yb + 2}" y2="${yb + 2}" stroke="currentColor"/>
+    <text x="${L}" y="${yb + 15}" font-size="10" opacity=".6">${lo}</text><text x="${Rt}" y="${yb + 15}" font-size="10" text-anchor="end" opacity=".6">${hi}</text>
+    ${rf}<text class=hl2 x="${L + 22}" y="${yb + 15}" font-size="10" font-weight="700">← ${ends[0]}</text><text class=hl2 x="${Rt - 22}" y="${yb + 15}" font-size="10" font-weight="700" text-anchor="end">${ends[1]} →</text><line x1="${xc}" x2="${xc}" y1="${top - 3}" y2="${yb - 4}" stroke="currentColor" stroke-width="3"/><text x="${xc}" y="${top - 6}" text-anchor="middle" font-weight="800" font-size="12">현재 ${fmt(cur)}</text></svg>`;
+}
+// 환율(위)·금리(아래) 2단 차트: 날짜 축 공유, 월 구분선, 기간 최고·최저 점, 마지막 값, 기준선
+function twinChart(F, Y, fRefs = [], yRefs = [], fmtF = f2, fmtY = v => f2(v) + "%") {
+  if (F.length < 2) return "<div class=note>데이터 부족</div>";
+  const W = 600, L = 6, R = 112, h1 = 140, h2 = 100, gap = 26, H = h1 + gap + h2 + 16, t = d => Date.parse(d);
+  const t0 = Math.min(t(F[0][0]), Y.length ? t(Y[0][0]) : Infinity), t1 = Math.max(t(F.at(-1)[0]), Y.length ? t(Y.at(-1)[0]) : 0), sx = d => L + (t(d) - t0) / (t1 - t0 || 1) * (W - L - R);
+  const panel = (A, y0, h, refs, fmt, name) => {
+    if (A.length < 2) return "";
+    const vs = A.map(r => r[1]), rv = refs.map(r => r.v), mn = Math.min(...vs, ...rv), mx = Math.max(...vs, ...rv), pad = (mx - mn) * .08 || 1;
+    const sy = v => y0 + h - (v - mn + pad) / (mx - mn + 2 * pad) * h;
+    let lo = A[0], hi = A[0]; A.forEach(r => { if (r[1] < lo[1]) lo = r; if (r[1] > hi[1]) hi = r; });
+    const last = A.at(-1), dd = d => d.slice(8) + "/" + d.slice(5, 7);
+    const pt = (r, lab, below) => { const px = sx(r[0]), anc = px < L + 70 ? "start" : px > W - R - 70 ? "end" : "middle";
+      return `<circle cx="${px}" cy="${sy(r[1])}" r="2.6"/><text x="${anc === "start" ? Math.max(L + 2, px - 6) : anc === "end" ? px + 6 : px}" y="${sy(r[1]) + (below ? 13 : -6)}" text-anchor="${anc}" font-size="11" class=hl2>${lab} ${fmt(r[1])} (${dd(r[0])})</text>`; };
+    // 오른쪽 라벨(기준선·마지막 값)은 세로로 겹치지 않게 밀어냄
+    const lab = [...refs.map(r => ({y: sy(r.v) + 3, t: r.t + " " + fmt(r.v), c: r.c === "bad" ? "var(--bad)" : "var(--ink)", w: 700, fs: 11})), {y: sy(last[1]) + 4, t: fmt(last[1]), c: "var(--ink)", w: 800, fs: 13}].sort((p, q) => p.y - q.y);
+    for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 13) lab[i].y = lab[i - 1].y + 13;
+    return `<text x="${L}" y="${y0 - 6}" font-weight="800" font-size="12">${name}</text>
+      <rect x="${L}" y="${y0}" width="${W - L - R}" height="${h}" fill="none" style="stroke:var(--line)"/>
+      ${refs.map(r => { const c = r.c === "bad" ? "var(--bad)" : "var(--ink)"; return `<line x1="${L}" x2="${W - R}" y1="${sy(r.v)}" y2="${sy(r.v)}" style="stroke:${c}" stroke-width="1.1" stroke-dasharray="4 3"/>`; }).join("")}
+      <polyline points="${A.map(r => sx(r[0]).toFixed(1) + "," + sy(r[1]).toFixed(1)).join(" ")}" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      ${pt(hi, "최고", false)}${pt(lo, "최저", true)}
+      <circle cx="${sx(last[0])}" cy="${sy(last[1])}" r="3.2"/>${lab.map(o => `<text x="${W - R + 4}" y="${o.y.toFixed(1)}" font-weight="${o.w}" font-size="${o.fs}" style="fill:${o.c}">${o.t}</text>`).join("")}`;
+  };
+  // 월 구분선(월 1일)
+  const ms = []; { const d = new Date(t0); d.setDate(1); d.setMonth(d.getMonth() + 1); for (; d.getTime() <= t1; d.setMonth(d.getMonth() + 1)) ms.push(new Date(d)); }
+  const step = ms.length > 8 ? 2 : 1;
+  const grid = ms.map((d, i) => { const iso = d.toISOString().slice(0, 10), x = sx(iso); return `<line x1="${x}" x2="${x}" y1="${gap - 8}" y2="${h1 + gap + h2}" style="stroke:var(--line)"/>${i % step ? "" : `<text x="${x}" y="${H - 2}" text-anchor="middle" font-size="11" opacity=".7">${d.getMonth() === 0 ? d.getFullYear() + "." : ""}${d.getMonth() + 1}월</text>`}`; }).join("");
+  return `<svg viewBox="0 0 ${W} ${H + 10}" width="100%" style="max-width:720px;display:block;color:var(--ink);font-family:inherit;font-size:11px;fill:currentColor"><g transform="translate(0,10)">${grid}
+    ${panel(F, 6, h1, fRefs, fmtF, "BRL/KRW")}${panel(Y, h1 + gap, h2, yRefs, fmtY, "PF32 금리(명목)")}</g></svg>`;
+}
+// 백분위: 기간 값 중 현재 이하 비율(%)
+const pctile = (vals, v) => vals.length ? vals.filter(x => x <= v).length / vals.length * 100 : 0;
+// 일간 변동 상관: 환율 로그 변동 vs 금리 변동(bp), 두 시세가 모두 있는 날짜만
+function fxYtmCorr(F, Y) {
+  const ym = new Map(Y.map(r => [r[0], r[1]])), P = F.filter(r => ym.has(r[0])), a = [], b = [];
+  for (let i = 1; i < P.length; i++) { a.push(Math.log(P[i][1] / P[i - 1][1])); b.push(ym.get(P[i][0]) - ym.get(P[i - 1][0])); }
+  if (a.length < 10) return null;
+  const mean = z => z.reduce((p, q) => p + q, 0) / z.length, ma = mean(a), mb = mean(b);
+  let sab = 0, saa = 0, sbb = 0; a.forEach((v, i) => { sab += (v - ma) * (b[i] - mb); saa += (v - ma) ** 2; sbb += (b[i] - mb) ** 2; });
+  return {r: sab / Math.sqrt(saa * sbb), n: a.length};
+}
+
 V.fx = m => {
   const s = D.fx.series.map(r => r[1]), lo = C.fx_range.low, hi = C.fx_range.high;
-  const pos = Math.max(0, Math.min(100, (m.fx - lo) / (hi - lo) * 100));
+  const S = D.fx.series, last = S[S.length - 1][0], YR = [1, 3, 5, 10], fe = {}, ye = {}, YH = ytmHist();
+  YR.forEach(y => { fe[y] = winExt(S, y, last); ye[y] = winExt(YH, y, last); });
+  const yl = Math.floor(Math.min(ye[10].lo[1], m.ytm)) - 1, yh = Math.ceil(Math.max(ye[10].hi[1], m.ytm)) + 1;
+  // 최근 1주·1개월·3개월: 시작값, 기간 최고·최저, 일간 로그 변동 표준편차 연율
+  const back = mo => { const d = new Date(last); d.setMonth(d.getMonth() - mo); return d.toISOString().slice(0, 10); };
+  const rc = [["1주", new Date(Date.parse(last) - 7 * 864e5).toISOString().slice(0, 10)], ["1개월", back(1)], ["3개월", back(3)]].map(([t, c]) => {
+    const w = S.filter(r => r[0] >= c), e = winExt(w, 99, last), lr = w.slice(1).map((r, i) => Math.log(r[1] / w[i][1])), mu = lr.reduce((a, b) => a + b, 0) / (lr.length || 1);
+    return {t, a: w[0], hi: e.hi, lo: e.lo, vol: Math.sqrt(lr.reduce((a, b) => a + (b - mu) ** 2, 0) / Math.max(1, lr.length - 1) * 252) * 100};
+  }), s3 = S.filter(r => r[0] >= back(3));
+  // 같은 기간 PF32 금리 커브(일별 시세 series, 환율 차트와 시작일을 맞춤)
+  const PY = (D.series && D.series.PF32 || []).map(r => [r[0], r[1]]), y3 = PY.filter(r => r[0] >= s3[0][0]), f1 = S.slice(-260)[0][0], y1 = PY.filter(r => r[0] >= f1);
+  const sf0 = stopFx(m), be0 = breakeven(m), Tm = yearsTo(C.tracked.venc), puChg = y1_ => (Math.pow((1 + m.ytm / 100) / (1 + y1_ / 100), Tm) - 1) * 100;
+  // 금리 백분위는 주 1개로 맞춘 표본(과거 LTN 주간 + PF32 일별 → 주별 마지막 값)
+  const YW = [...new Map(YH.map(r => [Math.floor(Date.parse(r[0]) / 6048e5), r])).values()];
+  const cutY = y => (+last.slice(0, 4) - y) + last.slice(4);
+  const fxR = YR.map(y => ({y, ...fe[y], pc: pctile(S.filter(r => r[0] > cutY(y)).map(r => r[1]), m.fx)}));
+  const ytR = YR.map(y => ({y, ...ye[y], pc: pctile(YW.filter(r => r[0] > cutY(y)).map(r => r[1]), m.ytm)}));
+  const rcY = rc.map(r => { const a = PY.filter(q => q[0] >= r.a[0])[0]; return a ? (m.ytm - a[1]) * 100 : null; });
+  const c3 = fxYtmCorr(s3, y3), c1 = fxYtmCorr(S.slice(-260), y1), fxRefs = [{v: be0.krw, t: "손익분기"}, {v: sf0.level, t: "손절", c: "bad"}];
   const be = breakeven(m), marks = new Map([[+m.fx.toFixed(2), "현재 (베이스)"]]);
   marks.set(+be.krw.toFixed(2), "원화 실질 0% 손익분기");
   { const sf = stopFx(m), k = +sf.level.toFixed(2); marks.set(k, (marks.get(k) ? marks.get(k) + " · " : "") + "⛔ 손절 환율(원화 실질 " + f2(SR(), 1) + "%)"); }
@@ -1174,11 +1272,20 @@ V.fx = m => {
     return `<tr class="${/STOP/.test(mk) ? "hl-bad" : mk && !cur ? "hl" : ""}" ${cur ? 'style="font-weight:700"' : ""}><td class=r>${f2(x)}</td><td class=r>${pct(chg, 1)}</td><td class=r>${f2(m.ytm)}%</td><td class=r>${pct(tot, 1)}</td><td class=r>${pct(v.krwReal, 1)}</td><td class=r>${v.usd == null ? "—" : pct(v.usd, 1)}</td><td class=r>${v.usdReal == null ? "—" : pct(v.usdReal, 1)}</td><td>${mk}</td></tr>`;
   }).join("");
   return `<section><h2>03 환율 BRL/KRW — ${lo}–${hi} RANGE</h2><div class=body>
-    <div class=mono>현재 <b>${f2(m.fx)}</b> (${D.fx.latest ? brDate(D.fx.latest[0]) : ""}) · 10년 최저 ${f2(Math.min(...s))} / 최고 ${f2(Math.max(...s))}</div>
-    <div class=rng><i style="left:${pos}%"></i><em style="left:0">${lo}</em><em style="left:100%">${hi}</em><em style="left:${pos}%;top:-20px">▼ ${f2(m.fx)}</em></div>
+    <div class=mono>현재 BRL/KRW <b>${f2(m.fx)}</b> (${D.fx.latest ? brDate(D.fx.latest[0]) : ""}) · PF32 금리 ${RT.n} <b>${f2(m.ytm)}%</b></div>
+    <div class="callout sum" style="font-size:12.5px;line-height:1.45;padding:6px 10px;margin:6px 0"><b>한눈에</b> — 헤알(BRL/KRW)은 ${fxR.map(r => `${r.y}년 중 <b>하위 ${Math.round(r.pc)}%</b>`).join(" · ")} (100%에 가까울수록 그 기간 중 비싼 편)<br>PF32 금리는 ${ytR.map(r => `${r.y}년 중 <b>상위 ${Math.round(100 - r.pc)}%</b>`).join(" · ")} (상위일수록 높은 금리 = 싼 PU) · 기간 최고 ${f2(ytR[3].hi[1])}%까지 ${((ytR[3].hi[1] - m.ytm) * 100).toFixed(0)}bp 남음(그때 PU ${pct(puChg(ytR[3].hi[1]), 1)})<br><small>위치는 과거 범위 안에서 어디쯤인지만 보여 줍니다. 이후 수익을 예측하지 않습니다(04-0 근거상 환율 위치는 예측력이 거의 없음).</small></div>
+    <div style="margin-top:6px"><b>기간별 위치 — BRL/KRW</b> <small>띠 = 그 기간 최저~최고 · 띠 안 진한 부분 = 최저에서 현재까지 · 점선 = ${RT.kr} 손익분기·손절 환율</small>
+    ${ladder(fxR, lo, hi, m.fx, f2, fxRefs, r => [`하위 ${Math.round(r.pc)}% · ${r.pc <= 20 ? "헤알 싼 편" : r.pc >= 80 ? "헤알 비싼 편" : "중간"}`, `최저 ${f2(r.lo[1])}보다 ${pct((m.fx / r.lo[1] - 1) * 100, 1)} 위 (${brDate(r.lo[0]).slice(3)})`, `범위 ${f2(r.lo[1])} ~ ${f2(r.hi[1])}`], ["헤알 쌈", "헤알 비쌈"])}</div>
+    <div style="margin-top:4px"><b>기간별 위치 — PF32 금리</b> ${RT.n} <small>띠 안 진한 부분 = 최저에서 현재까지 · PU = 금리가 그 수준으로 가면 가격 변화(잔존 ${f2(Tm, 1)}년 할인채 근사)</small>
+    ${ladder(ytR, yl, yh, m.ytm, v => f2(v) + "%", [], r => [`상위 ${Math.round(100 - r.pc)}% · ${r.pc >= 80 ? "금리 높은 편" : r.pc <= 20 ? "금리 낮은 편" : "중간"}`, `최고 ${f2(r.hi[1])}%까지 ${((r.hi[1] - m.ytm) * 100).toFixed(0)}bp → PU ${pct(puChg(r.hi[1]), 1)}`, `최저 ${f2(r.lo[1])}%로 내리면 PU ${pct(puChg(r.lo[1]), 1)}`], ["낮은 금리·PU 비쌈", "높은 금리·PU 쌈"])}</div>
+    <div class=note>하위 N% = 그 기간 값 중 현재보다 낮거나 같은 비율(환율), 상위 N% = 100 − (현재보다 낮거나 같은 비율)(금리). 20% 이하·80% 이상에만 '싼/비싼 편'·'높은/낮은 편'을 붙입니다. 금리 이력은 ${D.series && D.series.PF32 && D.series.PF32.length ? brDate(D.series.PF32[0][0]).slice(3) : ""} 이전은 PF32와 만기가 비슷한 LTN의 주간 금리(04-0 진입 이력 자료), 이후는 PF32 일별 시세이며 위치는 주 1개 표본으로 셉니다.</div>
+    <div style="margin-top:14px"><b>최근 3개월 환율·금리 변동</b>
+    <div class=tbl><table class=mono><thead><tr><th>기간</th><th class=r>시작</th><th class=r>환율 변동</th><th class=r>금리 변동<br>${RT.n}</th><th class=r>기간 최고</th><th class=r>기간 최저</th><th class=r>최고→현재</th><th class=r>변동성(연율)</th></tr></thead><tbody>${rc.map((r, i) => `<tr><td>${r.t}</td><td class=r>${f2(r.a[1])} <small>${brDate(r.a[0])}</small></td><td class=r>${pct((m.fx / r.a[1] - 1) * 100, 1)}</td><td class=r>${rcY[i] == null ? "—" : (rcY[i] >= 0 ? "+" : "") + rcY[i].toFixed(0) + "bp"}</td><td class=r>${f2(r.hi[1])} <small>${brDate(r.hi[0])}</small></td><td class=r>${f2(r.lo[1])} <small>${brDate(r.lo[0])}</small></td><td class=r>${pct((m.fx / r.hi[1] - 1) * 100, 1)}</td><td class=r>${f2(r.vol, 1)}%</td></tr>`).join("")}</tbody></table></div>
+    ${twinChart(s3, y3, [{v: s3[0][1], t: "3개월 전"}, ...fxRefs], y3.length ? [{v: y3[0][1], t: "3개월 전"}] : [])}
+    <div class=note>위 = BRL/KRW, 아래 = PF32 금리 ${RT.n}, 같은 날짜 축(${brDate(s3[0][0])} ~ ${brDate(s3.at(-1)[0])}). 금리가 오르면 PU가 내려가므로 <b>금리↑·헤알↓가 같이 오면 가격·환율 손실이 겹칩니다</b>${c3 ? ` — 최근 3개월 일간 변동 상관 <b>${f2(c3.r)}</b>(${c3.n}일, 음수일수록 함께 움직임)` : ""}. 변동성 = 일간 로그 변동 표준편차 × √252.</div></div>
     <div class="callout ${stopFx(m).near ? "bad" : "sum"}">${stopFx(m).near ? "<b class=neg>⚠ 손절 환율 근접</b><br>" : ""}<b>핵심</b> — ${RT.kr} 손익분기 환율 <b class=mono style="font-size:18px">${f2(be.krw)}</b> <span class=mono>(현재 대비 ${pct((be.krw / m.fx - 1) * 100, 1)})</span>· 손절 환율 <b class=mono>${f2(stopFx(m).level, 1)}</b> <span class=mono>(${stopFx(m).byEntry ? "평균 매수 환율 " + f2(stopFx(m).anchor, 1) + " 기준 · " : ""}현재 대비 ${pct((stopFx(m).level / m.fx - 1) * 100, 1)})</span><br><small>1년 보유 기준: 헤알이 손익분기보다 약해지면 물가를 뺀 원화 구매력이 줄어듭니다.</small></div>
     <div style="margin-top:14px"><b>실질수익률 (인플레 제거)</b>${realPanel(m)}</div>
-    <div style="margin-top:22px">${spark(s.slice(-260), 560, 90)}<div class=note>최근 데이터 추이 (ECB 기준, 주말·휴일 제외)</div></div>
+    <div style="margin-top:22px"><b>최근 1년 환율·금리</b>${twinChart(S.slice(-260), y1, fxRefs, [])}<div class=note>ECB 기준 BRL/KRW(주말·휴일 제외)와 PF32 일별 금리 ${RT.n}${c1 ? ` · 1년 일간 변동 상관 ${f2(c1.r)}(${c1.n}일)` : ""}</div></div>
     <div class=tbl><table class=mono><thead><tr><th class=r>BRL/KRW</th><th class=r>FX</th><th class=r>YTM<br>${RT.n}</th><th class=r>총수익(원)<br>${RT.kn}</th><th class=r>실질(원)<br>${RT.kr}</th><th class=r>총수익($)<br><small>환율 반영·물가 미보정</small></th><th class=r>실질($)<br><small>미국 물가 보정</small></th><th>비고</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class=note>총수익 = (1+YTM) × (1+FX변동) − 1 · 실질 = (1+총수익) ÷ (1+해당국 물가) − 1 (원: 한국, 달러: 미국 물가 가정) · YTM은 현재 ${C.tracked.label} 수익률 ${f2(m.ytm)}% 적용</div>
   </div></section>`;
@@ -1795,7 +1902,8 @@ const HELP = [
     <p class=note>체결가·날짜는 <b>설정 탭</b>에서 입력합니다. 체결 체크와 날짜를 입력해야 손절 환율이 평균 매수 환율을 기준으로 계산됩니다.</p>`},
   {k: "t03", t: "03 환율 — BRL/KRW", h: `
     <p><b>의도</b> — 헤알채의 원화 수익은 환율이 좌우합니다. 환율이 어느 수준에서 손익분기가 되는지, 손절 환율은 어디인지 한눈에 봅니다.</p>
-    <ul><li><b>상단 위치바</b> — 현재 환율과 10년 범위.</li>
+    <ul><li><b>한눈에 + 기간별 위치(환율·금리)</b> — 같은 축 위에 1·3·5·10년 최저~최고 띠, 띠 안 진한 부분은 최저에서 현재까지, 굵은 선은 현재, 축 양끝에 방향 뜻(헤알 쌈↔비쌈, 낮은 금리·PU 비쌈↔높은 금리·PU 쌈). 환율에는 ${RT.kr} 손익분기·손절 환율 점선. 오른쪽에 쉬운 말 위치(환율 하위 N%, 금리 상위 N% = 100 − 백분위, 20% 이하·80% 이상만 '싼/비싼 편' 등 표시), 환율은 기간 최저보다 몇 % 위인지, 금리는 그 기간 최고까지 남은 bp와 최고·최저로 갈 때 PU 변화(제로쿠폰 근사: (1+현재 금리)/(1+그 금리)의 잔존년수 제곱 − 1). 금리 이력은 PF32 시세 시작 전엔 만기가 비슷한 LTN 주간 금리, 백분위는 주 1개 표본. 방향만 보여 주고 예측은 하지 않습니다.</li>
+    <li><b>최근 3개월 환율·금리 변동</b> — 1주·1개월·3개월 환율 변동과 같은 기간 금리 변동(bp), 기간 최고·최저, 변동성. 아래 2단 차트(위 환율·아래 금리, 같은 날짜 축)에 3개월 전 값·손익분기·손절 점선과 기간 최고·최저 점. 일간 변동 상관이 음수일수록 금리↑·헤알↓가 함께 와 가격·환율 손실이 겹치기 쉽습니다. 1년 차트도 같은 형식.</li>
     <li><b>핵심 박스</b> — ${RT.kr} 손익분기 환율(그 아래로 가면 물가를 뺀 구매력이 줄어듦)과 손절 환율.</li>
     <li><b>실질수익률 표</b> — 헤알·원·달러 기준 실질(물가 가정은 자동 수집값과 출처를 표시).</li>
     <li><b>환율 표</b> — 환율별 총수익·실질. 손익분기·손절 환율·현재 환율 행이 강조됩니다.</li></ul>
