@@ -215,9 +215,10 @@ async function load() {
   D = await jget("data/data.json"); const cal = await jget("calendar.json");
   if (!D) throw new Error("data/data.json 없음");
   D.cal = cal;
-  C = await jget("config.json");
+  const base = await jget("config.json"); C = {...base};
   const loc = await jget("config.local.json"); if (loc) C = {...C, ...loc};   // 개인 설정(로컬 서버 전용, git 제외)
   const ls = lsGet("pf32cfg"); if (ls) C = {...C, ...ls};                    // 이 기기 브라우저 설정
+  if (base) { C.tracked = base.tracked; C.peers = base.peers; }               // 추적 종목 목록은 항상 공개 config.json 기준(update.py와 같은 목록) — 기기·로컬 파일에 저장된 옛 목록이 새 종목을 가리지 않게
   if (C.rc3 && C.rc3.length === 5) C.rc3.push(rcDef()[5]);   // 04-2 달러 약세형 행 추가(10/24) — 기기에 저장된 5행 가정에 보강
   delete C.stop_price; delete C.stop_fx; delete C.target_price;                                                     // 가격 STOP 폐지(원화 실질 손절 기준으로 대체) — 기기에 남은 옛 값 무시
   const lv = lsGet("pf32live");                                              // 직접 올린 Investir CSV
