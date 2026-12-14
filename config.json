@@ -11,6 +11,11 @@
       "venc": "01/01/2029"
     },
     {
+      "label": "JS33",
+      "tipo": "Tesouro Prefixado com Juros Semestrais",
+      "venc": "01/01/2033"
+    },
+    {
       "label": "JS37",
       "tipo": "Tesouro Prefixado com Juros Semestrais",
       "venc": "01/01/2037"
