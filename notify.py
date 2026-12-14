@@ -13,7 +13,7 @@ NAMES = ["① 헤알채", "② 달러채", "③ 5:5"]
 
 # 상황별 점검표(개인 값 없음). 로컬 알림은 상황에 맞는 항목만, 공개 이슈는 어떤 신호인지 드러나지 않도록 전체 점검표를 고정 문구로 붙인다.
 TIPS = {
-    "buy": "매수 직전: 앱 PU는 '매수 쪽 가격'(매도가는 약 0.6% 낮음) → 증권사 호가 확인 · 가격은 하루 두 번 갱신이라 시점 차이 있음 · ②는 달러채 시세가 수동 입력값(갱신 필요)",
+    "buy": "매수 직전: 앱 채권 가격은 '매수 쪽 가격'(매도가는 약 0.6% 낮음) → 증권사 호가 확인 · 가격은 하루 두 번 갱신이라 시점 차이 있음 · ②는 달러채 시세가 수동 입력값(갱신 필요)",
     "fill": "체결 조건 충족: 호가 확인 후 매수 · 체결하면 설정 탭에 체결가·날짜·체결 체크 입력 → 폰에 '설정 복사→붙여넣기'",
     "stop": "손절 규칙 점검: 01 탭 손절 지표(최악 가정 원화 실질·한계 환율)와 02 탭 손절 카드 확인 · 기준 4.5%는 환율 가정 최악 기준",
     "watch": "중단·보류 기준 도달: 01 탭 '다가오는 일정' 주간 점검판에서 해당 지표 확인 · 브렌트유·프랑스-독일 금리 차는 직접 입력한 값 기준(입력일 확인)",
@@ -44,7 +44,7 @@ FULL_CHECKLIST = """### 아침 3분 점검표
 5. 02 탭: '체결 조건 충족' 표시 여부
 
 ### 매수 직전에 꼭 할 것
-- 앱의 PU는 매수 쪽 가격이고 매도가는 약 0.6% 낮습니다. 실제 주문은 증권사 호가로 확인하세요.
+- 앱의 채권 가격은 매수 쪽 가격이고 매도가는 약 0.6% 낮습니다. 실제 주문은 증권사 호가로 확인하세요.
 - 신호가 켜진 시점과 지금 사이에 가격이 움직였을 수 있습니다(하루 두 번 갱신).
 - 달러채는 시세가 수동 입력값이라 갱신이 필요합니다.
 
@@ -73,7 +73,7 @@ def events(prev, cur):
             ev.append(("buy", f"{NAMES[i]} 매수 지표 ON{d}"))
         if cur["stop"][i] and not prev["stop"][i]:
             ev.append(("stop", f"{NAMES[i]} 손절 규칙 미달 진입 (최악 가정 원화 실질 {cur['worst'][i]}% < {cur['sr']}%)"))
-    if cur.get("target") and prev.get("target") is False: ev.append(("target", f"수익 소진 TARGET(헤알 실질 기준) 도달 (PU ≥ {cur.get('targetLine')})"))
+    if cur.get("target") and prev.get("target") is False: ev.append(("target", f"수익 소진 TARGET(헤알 실질 기준) 도달 (채권 가격 ≥ {cur.get('targetLine')})"))
     for w in cur.get("wflag", []):   # 중단·보류 기준(점검판): 경계는 로컬 config.local.json 또는 저장소 변수 WATCH_CFG
         if w not in prev.get("wflag", []): ev.append(("watch", f"{w} 중단·보류 기준 도달"))
     if not ACTIONS:   # 체결 조건·손절 환율은 개인 설정(체결가·날짜) 기반이라 로컬에서만 판정
@@ -158,7 +158,7 @@ def due_calendar(cal, today, sent):
 
 def snap_line(sn):
     f = lambda v, d=2: "—" if v is None else f"{v:.{d}f}"
-    return f"PF32 YTM {f(sn['ytm'])}% (PU {f(sn['price'])}) · 헤알/원 {f(sn['fx'])} · 원/달러 {f(sn['usdkrw'], 1)} · 미 10년물 {f(sn['ust10'])}% · 미 손익분기 인플레 {f(sn['bei'])}%"
+    return f"PF32 YTM {f(sn['ytm'])}% (가격 {f(sn['price'])}) · 헤알/원 {f(sn['fx'])} · 원/달러 {f(sn['usdkrw'], 1)} · 미 10년물 {f(sn['ust10'])}% · 미 손익분기 인플레 {f(sn['bei'])}%"
 
 def weekly_status(cur):
     """주간 점검 결과 한 줄(공개 이슈용): 지표 이름만, 경계값·현재값은 적지 않는다. 경계 미설정이면 판정 불가로 표시."""
